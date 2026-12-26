@@ -1,0 +1,16 @@
+name = "GMRTFiles"
+version = "0.1.0"
+uuid = "01f4e621-3eb0-4f43-8f23-0ea7e77e34ea"
+authors = ["Ujjwal Panda <ujjwalpanda97@gmail.com>"]
+
+[deps]
+OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
+TimeDomainRadioData = "05de5e89-5509-4d12-b219-f9b67abd371d"
+
+[sources]
+TimeDomainRadioData = {path = "../TimeDomainRadioData"}
+
+[compat]
+OrderedCollections = "1"
+TimeDomainRadioData = "0.1"
+julia = "1.10"

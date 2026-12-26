@@ -1,0 +1,12 @@
+[deps]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+GMRTFiles = "01f4e621-3eb0-4f43-8f23-0ea7e77e34ea"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+TimeDomainRadioData = "05de5e89-5509-4d12-b219-f9b67abd371d"
+
+[sources]
+GMRTFiles = {path = ".."}
+TimeDomainRadioData = {path = "../../TimeDomainRadioData"}
+
+[compat]
+Aqua = "0.8"
