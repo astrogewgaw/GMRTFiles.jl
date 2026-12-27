@@ -1,6 +1,7 @@
 module GMRTFiles
 
 using OrderedCollections: OrderedDict
+using Printf: @sprintf
 using TimeDomainRadioData: DynamicSpectrum, ObservationInfo
 
 export loadgmrthdr

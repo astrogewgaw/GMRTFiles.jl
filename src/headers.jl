@@ -1,7 +1,8 @@
 # GMRT headers: a "key : value" header (<file>.hdr) or a "key = value" ASCII
 # header (<file>.ahdr), and SPOTLIGHT beam headers, which are like the ASCII
-# header, followed by the beam's coordinates. Frequencies are returned in
-# MHz, and the derived fields :fl, :fh, :bw and :istdatetime are added.
+# header, with a table of the beams' coordinates. Frequencies are in MHz, and
+# the derived fields :fl, :fh, :bw and :istdatetime are added. The fields of the
+# last two are listed in the order in which they are saved.
 
 # Each field: its label in the file, its key, and how its value is read.
 const HDR = [
@@ -74,23 +75,26 @@ const SPOTLIGHT = [
     ("Source DEC (Rad)", :dec, :float),
     ("Channels", :nf, :int),
     ("Bandwidth (MHz)", :bw, :float),
-    ("Channel width (Hz)", :df, :float),
     ("Frequency Ch. 0  (Hz)", :f0, :float),
+    ("Channel width (Hz)", :df, :float),
     ("Sampling time  (uSec)", :dt, :float),
-    ("Antennas pol1", :antX, :strs),
-    ("Antennas pol2", :antY, :strs),
     ("Antenna mask pol1", :maskX, :mask),
+    ("Antennas pol1", :antX, :strs),
     ("Antenna mask pol2", :maskY, :mask),
+    ("Antennas pol2", :antY, :strs),
     ("Beam mode", :beammode, :str),
     ("No. of stokes", :npol, :int),
     ("Num bits/sample", :nbits, :int),
     ("De-Disperion DM", :dm, :nfloat),
-    ("Total No. of Beams", :nbeams, :nint),
     ("No. of PC Baselines", :nbaselines, :nint),
+    ("Total No. of Beams", :nbeams, :nint),
     ("Total No. of Beams/host", :nbeamsperhost, :nint),
     ("Date", :istdate, :str),
     ("IST Time", :isttime, :str),
 ]
+
+# The columns of the table of beams.
+const BEAM = (:ra, :dec, :bmidx, :bmsubidx)
 
 lookup(table, label) = (i = findfirst(f -> f[1] == label, table); i === nothing ? nothing : table[i])
 
@@ -133,7 +137,8 @@ function convert(kind, value, label)
 end
 
 # "key = value" lines. Lines that start with '#' or a space are returned as
-# extras.
+# extras. Text keeps its trailing spaces, so that it can be saved as it was, but
+# for the date and time, as :istdatetime is built from them.
 function parseequals(text, table, what)
     h = OrderedDict{Symbol, Any}()
     extras = String[]
@@ -147,7 +152,10 @@ function parseequals(text, table, what)
         length(parts) == 2 || throw(ArgumentError("$what: invalid line `$line`"))
         label = strip(parts[1])
         f = lookup(table, label)
-        f === nothing || (h[f[2]] = convert(f[3], strip(parts[2]), label))
+        f === nothing && continue
+        _, key, kind = f
+        freetext = kind == :str && key ∉ (:istdate, :isttime)
+        h[key] = convert(kind, freetext ? lstrip(parts[2]) : strip(parts[2]), label)
     end
     return h, extras
 end
@@ -163,14 +171,16 @@ end
 requirestr(h, key, what) =
     get(h, key, nothing) isa AbstractString || throw(ArgumentError("$what: missing `$key`"))
 
+# A bandwidth that the header gives need not be nf × |df|, and is kept.
 function addband!(h)
     f0, df, nf = h[:f0], h[:df], h[:nf]
     width = abs(df)
     bw = nf * width
+    get!(h, :bw, bw)
     if df < 0
-        h[:fh], h[:df], h[:bw], h[:fl] = f0, width, bw, f0 - bw + 0.5width
+        h[:fh], h[:df], h[:fl] = f0, width, f0 - bw + 0.5width
     else
-        h[:fl], h[:bw], h[:fh] = f0, bw, f0 + bw - 0.5width
+        h[:fl], h[:fh] = f0, f0 + bw - 0.5width
     end
     return h
 end
@@ -261,18 +271,24 @@ function parsespotlight(text::AbstractString)
     requirestr(h, :istdate, what)
     requirestr(h, :isttime, what)
     get(h, :nbeams, nothing) isa Integer || throw(ArgumentError("$what: missing `nbeams`"))
+    # Hz to MHz.
+    for key in (:f0, :df)
+        h[key] = h[key] / 1.0e6
+    end
     addband!(h)
-    # The beam coordinates follow two extra lines; the last line wins.
-    coords = OrderedDict{Symbol, Float64}()
+    # The beam coordinates follow two extra lines.
+    beams = OrderedDict{Symbol, Float64}[]
     for line in extras[3:end]
         fields = split(line)
         length(fields) == 4 || throw(ArgumentError("coords: invalid beam coordinates `$line`"))
-        empty!(coords)
-        for (name, field) in zip((:ra, :dec, :bmidx, :bmsubidx), fields)
-            coords[name] = num(Float64, field, String(name))
-        end
+        push!(
+            beams, OrderedDict(
+                name => num(Float64, field, String(name)) for (name, field) in zip(BEAM, fields)
+            )
+        )
     end
-    h[:coords] = coords
+    h[:coords] = isempty(beams) ? OrderedDict{Symbol, Float64}() : copy(beams[end])
+    h[:beams] = beams
     return adddatetime!(h)
 end
 
@@ -287,14 +303,16 @@ loadgmrthdr(f::AbstractString) = parsegmrthdr(read(f, String))
     loadgmrtahdr(f)
 
 Load a GMRT "key = value" ASCII header (`<file>.ahdr`), as an `OrderedDict`.
+The sampling time `:dt` is in seconds.
 """
 loadgmrtahdr(f::AbstractString) = parsegmrtahdr(read(f, String))
 
 """
     loadspotlight(f)
 
-Load a SPOTLIGHT beam header, as an `OrderedDict`, with the beam's
-coordinates in `:coords`.
+Load a SPOTLIGHT beam header, as an `OrderedDict`. `:beams` holds the `:ra`,
+`:dec`, `:bmidx` and `:bmsubidx` of every beam, and `:coords` those of the last
+one. The sampling time `:dt` is in microseconds.
 """
 loadspotlight(f::AbstractString) = parsespotlight(read(f, String))
 
@@ -302,7 +320,150 @@ unsupported(what) = throw(ArgumentError("saving $what is not supported yet"))
 
 """Not supported yet: always throws an `ArgumentError`."""
 savegmrthdr(f, meta) = unsupported("GMRT headers")
-"""Not supported yet: always throws an `ArgumentError`."""
-savegmrtahdr(f, meta) = unsupported("GMRT ASCII headers")
-"""Not supported yet: always throws an `ArgumentError`."""
-savespotlight(f, meta) = unsupported("SPOTLIGHT headers")
+
+# Saving "key = value" headers.
+
+wrongtype(key) = throw(ArgumentError("$key: wrong type"))
+
+# A finite real number.
+function finite(h, key)
+    v = h[key]
+    (v isa Real && !(v isa Bool)) || wrongtype(key)
+    isfinite(v) || throw(ArgumentError("$key: not finite"))
+    return Float64(v)
+end
+
+# The channel width with its sign, which is negative if channel 0 is the top of
+# the band.
+function signedwidth(h)
+    df, f0 = finite(h, :df), finite(h, :f0)
+    df < 0 && return df
+    haskey(h, :fl) && finite(h, :fl) == f0 && return df
+    haskey(h, :fh) && finite(h, :fh) == f0 && return -df
+    haskey(h, :fl) && haskey(h, :fh) && throw(ArgumentError("f0: is neither fl nor fh"))
+    return df
+end
+
+# The text of one field. `dtscale` converts :dt to microseconds.
+function fieldtext(h, key, kind, dtscale)
+    v = h[key]
+    kind in (:nint, :nfloat) && v === nothing && return "NA"
+    if kind == :str
+        v isa AbstractString || wrongtype(key)
+        return String(v)
+    elseif kind in (:int, :nint)
+        (v isa Integer && !(v isa Bool)) || wrongtype(key)
+        # SPOTLIGHT's tools write a space after this number only.
+        return key == :nbeams ? "$v " : string(v)
+    elseif kind in (:float, :nfloat)
+        x = finite(h, key)
+        key == :pfbtaps && return isinteger(x) ? string(Int(x)) : string(x)
+        key == :dt && return @sprintf("%.2f", x * dtscale)
+        key == :f0 && return @sprintf("%f", x * 1.0e6)
+        key == :df && return @sprintf("%f", signedwidth(h) * 1.0e6)
+        return @sprintf("%f", x)
+    elseif kind == :bool
+        v isa Bool || wrongtype(key)
+        return v ? "ON " : "OFF "
+    elseif kind == :strs
+        (v isa AbstractVector && all(x -> x isa AbstractString, v)) || wrongtype(key)
+        for x in v
+            split(x) == [x] || throw(ArgumentError("$key: invalid antenna `$x`"))
+        end
+        return join(x * " " for x in v)
+    elseif kind == :mask
+        (v isa AbstractVector && all(x -> x isa Bool, v)) || wrongtype(key)
+        1 ≤ length(v) ≤ 64 || throw(ArgumentError("$key: invalid antenna mask"))
+        return "0x" * string(foldl((m, b) -> m << 1 | b, v; init = UInt64(0)); base = 16)
+    end
+    throw(ArgumentError("unknown field kind $kind"))
+end
+
+function putfield!(io, h, (label, key, kind), dtscale)
+    haskey(h, key) || return
+    text = fieldtext(h, key, kind, dtscale)
+    # Such a line could not be loaded.
+    any(in("=\r\n"), text) && throw(ArgumentError("$key: has a `=` or a line break"))
+    println(io, rpad(label, 27), "= ", text)
+    return
+end
+
+function beamtext(beam)
+    for key in BEAM
+        haskey(beam, key) || throw(ArgumentError("beams: missing `$key`"))
+        x = finite(beam, key)
+        key in (:bmidx, :bmsubidx) && !(isinteger(x) && abs(x) ≤ 1.0e9) &&
+            throw(ArgumentError("beams: `$key` is not an index"))
+    end
+    ra, dec = finite(beam, :ra), finite(beam, :dec)
+    bmidx, bmsubidx = Int(beam[:bmidx]), Int(beam[:bmsubidx])
+    line = @sprintf("%15.10f %15.10f      %3d         %3d", ra, dec, bmidx, bmsubidx)
+    # Only the leading space tells a beam from a "key = value" line.
+    startswith(line, ' ') || throw(ArgumentError("beams: `ra` is out of range"))
+    return line
+end
+
+"""
+    formatgmrtahdr(meta)
+
+The text of a GMRT "key = value" ASCII header; see [`savegmrtahdr`](@ref).
+"""
+function formatgmrtahdr(meta)
+    what = "GMRT ASCII header"
+    require(meta, what)
+    requirestr(meta, :istdate, what)
+    requirestr(meta, :isttime, what)
+    return sprint() do io
+        foreach(field -> putfield!(io, meta, field, 1.0e6), AHDR)
+    end
+end
+
+"""
+    formatspotlight(meta)
+
+The text of a SPOTLIGHT beam header; see [`savespotlight`](@ref).
+"""
+function formatspotlight(meta)
+    what = "SPOTLIGHT header"
+    require(meta, what)
+    requirestr(meta, :istdate, what)
+    requirestr(meta, :isttime, what)
+    get(meta, :nbeams, nothing) isa Integer || throw(ArgumentError("$what: missing `nbeams`"))
+    beams = get(meta, :beams) do
+        coords = get(meta, :coords, ())
+        isempty(coords) ? [] : [coords]
+    end
+    return sprint() do io
+        for field in SPOTLIGHT
+            if field[2] == :nbaselines
+                println(io, "## -------------------------------------------------------")
+            elseif field[2] == :istdate
+                println(io, "## -         RA             DEC   BM-Idx   BM-SubIdx")
+                foreach(beam -> println(io, beamtext(beam)), beams)
+            end
+            putfield!(io, meta, field, 1)
+        end
+    end
+end
+
+"""
+    savegmrtahdr(f, meta)
+
+Save a GMRT "key = value" ASCII header, with the keys and units of
+[`loadgmrtahdr`](@ref). `:f0`, `:df`, `:nf`, `:dt`, `:nbits`, `:istdate` and
+`:isttime` are required, and other fields are left out if they are missing.
+Channel 0 is the highest if `:f0` equals `:fh` or `:df` is negative, else the
+lowest. Throws an `ArgumentError`, before touching `f`, if a value cannot be
+saved, such as text with a `=` or a line break.
+"""
+savegmrtahdr(f::AbstractString, meta) = (write(f, formatgmrtahdr(meta)); nothing)
+
+"""
+    savespotlight(f, meta)
+
+Save a SPOTLIGHT beam header, with the keys and units of
+[`loadspotlight`](@ref). `:nbeams` is required, besides the fields that
+[`savegmrtahdr`](@ref) requires, and the same rules apply. Without `:beams`, the
+single beam in `:coords` is saved.
+"""
+savespotlight(f::AbstractString, meta) = (write(f, formatspotlight(meta)); nothing)

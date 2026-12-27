@@ -16,16 +16,16 @@
 
 <div align="justify">
 
-This package reads the raw filterbank data of the [**GMRT**][gmrt], with their headers, and the beam headers of **`SPOTLIGHT`**, in pure Julia:
+This package reads the raw filterbank data of the [**GMRT**][gmrt], with their headers, and the beam headers of **`SPOTLIGHT`**, in pure Julia. It also writes GMRT ASCII headers and `SPOTLIGHT` beam headers:
 
 | File              | Contents                                        | Functions                       |
 |:----------------- |:----------------------------------------------- |:------------------------------- |
 | `<file>.hdr`      | a GMRT `key : value` header                     | `loadgmrthdr`                   |
-| `<file>.ahdr`     | a GMRT `key = value` ASCII header               | `loadgmrtahdr`                  |
+| `<file>.ahdr`     | a GMRT `key = value` ASCII header               | `loadgmrtahdr`, `savegmrtahdr`  |
 | `<file>`          | GMRT raw data, with either header beside it     | `loadgmrt`                      |
-| beam headers      | `SPOTLIGHT` beam headers, with the beam's coordinates | `loadspotlight`           |
+| beam headers      | `SPOTLIGHT` beam headers, with the beams' coordinates | `loadspotlight`, `savespotlight` |
 
-Saving these files is not supported yet: `savegmrthdr`, `savegmrtahdr`, `savegmrt` and `savespotlight` throw an `ArgumentError`.
+Loading a header and saving it gives a byte-identical file. Saving the other two is not supported yet: `savegmrthdr` and `savegmrt` throw an `ArgumentError`.
 
 Install it by typing and running:
 
@@ -42,10 +42,11 @@ using GMRTFiles
 
 meta = loadgmrthdr("obs.raw.hdr")                 # an OrderedDict of the header's fields
 meta, data = loadgmrt("obs.raw"; header = :hdr)   # data: an nchans × nsamples matrix
-beam = loadspotlight("BM0.raw.hdr")               # beam[:coords] holds the beam's coordinates
+beam = loadspotlight("BM0.raw.hdr")               # beam[:beams] holds every beam's coordinates
+savespotlight("copy.raw.hdr", beam)
 ```
 
-Frequencies are returned in MHz, and the derived fields `:fl`, `:fh` (the lowest and highest frequencies), `:bw` (the bandwidth) and `:istdatetime` are added. Raw data are read as 8, 16, 32 or 64-bit samples, as the header says.
+Frequencies, channel widths and bandwidths are in MHz, and the derived fields `:fl`, `:fh` (the lowest and highest frequencies), `:bw` (the bandwidth) and `:istdatetime` are added. Raw data are read as 8, 16, 32 or 64-bit samples, as the header says.
 
 ## TimeDomainRadioData
 
