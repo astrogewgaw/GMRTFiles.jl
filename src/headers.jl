@@ -187,8 +187,9 @@ end
 
 function adddatetime!(h)
     date, time = h[:istdate], h[:isttime]
-    # Drop the last three characters of the time (sub-millisecond digits).
-    clock = length(time) ≥ 3 ? time[1:(end - 3)] : ""
+    # Drop the last three digits of the seconds, if they have more than three.
+    dot = findfirst('.', time)
+    clock = dot !== nothing && length(time) - dot > 3 ? time[1:(end - 3)] : time
     h[:istdatetime] = "$date $clock"
     return h
 end
@@ -199,16 +200,12 @@ function split3(s)
     return p
 end
 
-# The one ':' with whitespace on both sides; nothing if none or several.
+# The one ':' with whitespace on both sides, or a last one with it before, as in
+# "key :"; nothing if none or several.
 function colon(line)
-    found = nothing
-    for i in 2:(length(line) - 1)
-        if line[i] == ':' && isspace(line[i - 1]) && isspace(line[i + 1])
-            found === nothing || return nothing
-            found = i
-        end
-    end
-    return found
+    found = findall(r"(?<=\s):(?=\s)", line)
+    isempty(found) && return endswith(line, r"\s:") ? lastindex(line) : nothing
+    return length(found) == 1 ? first(only(found)) : nothing
 end
 
 """
@@ -295,7 +292,10 @@ end
 """
     loadgmrthdr(f)
 
-Load a GMRT "key : value" header (`<file>.hdr`), as an `OrderedDict`.
+Load a GMRT "key : value" header (`<file>.hdr`), as an `OrderedDict`. The
+sampling time `:dt` is in microseconds, unlike in [`loadgmrtahdr`](@ref).
+`:isttime` holds the header's "UTC" field as it is, so `:istdatetime` is in the
+time zone of that field.
 """
 loadgmrthdr(f::AbstractString) = parsegmrthdr(read(f, String))
 
@@ -303,7 +303,8 @@ loadgmrthdr(f::AbstractString) = parsegmrthdr(read(f, String))
     loadgmrtahdr(f)
 
 Load a GMRT "key = value" ASCII header (`<file>.ahdr`), as an `OrderedDict`.
-The sampling time `:dt` is in seconds.
+The sampling time `:dt` is in seconds. Lines that are not known are skipped, and
+so are not saved.
 """
 loadgmrtahdr(f::AbstractString) = parsegmrtahdr(read(f, String))
 
@@ -322,6 +323,38 @@ unsupported(what) = throw(ArgumentError("saving $what is not supported yet"))
 savegmrthdr(f, meta) = unsupported("GMRT headers")
 
 # Saving "key = value" headers.
+
+# Write the file at `path` with `f(io)`, atomically: to a temporary file next
+# to it, renamed over `path` once complete. On any error, nothing is left. A
+# link is followed, and an existing file must be writable, and keeps its mode.
+function atomically(f, path::AbstractString)
+    if ispath(path) && !isfile(path)
+        # A device or a pipe cannot be replaced. A directory is an error.
+        open(f, path, "w")
+        return nothing
+    end
+    exists = isfile(path)
+    # A rename would replace even a file that may not be written.
+    exists && close(open(path, "r+"))
+    target = path
+    for _ in 1:40  # As in Linux; ends a loop of links.
+        islink(target) || break
+        target = joinpath(dirname(target), readlink(target))
+    end
+    tmp = tempname(dirname(abspath(target)); cleanup = false)
+    try
+        open(tmp, "w") do io
+            exists && chmod(tmp, filemode(path) & 0o7777)
+            f(io)
+        end
+        # Not `mv`, which first deletes what is there, even a directory.
+        Base.Filesystem.rename(tmp, target)
+    catch
+        rm(tmp; force = true)
+        rethrow()
+    end
+    return nothing
+end
 
 wrongtype(key) = throw(ArgumentError("$key: wrong type"))
 
@@ -456,7 +489,7 @@ Channel 0 is the highest if `:f0` equals `:fh` or `:df` is negative, else the
 lowest. Throws an `ArgumentError`, before touching `f`, if a value cannot be
 saved, such as text with a `=` or a line break.
 """
-savegmrtahdr(f::AbstractString, meta) = (write(f, formatgmrtahdr(meta)); nothing)
+savegmrtahdr(f::AbstractString, meta) = (s = formatgmrtahdr(meta); atomically(io -> write(io, s), f))
 
 """
     savespotlight(f, meta)
@@ -466,4 +499,4 @@ Save a SPOTLIGHT beam header, with the keys and units of
 [`savegmrtahdr`](@ref) requires, and the same rules apply. Without `:beams`, the
 single beam in `:coords` is saved.
 """
-savespotlight(f::AbstractString, meta) = (write(f, formatspotlight(meta)); nothing)
+savespotlight(f::AbstractString, meta) = (s = formatspotlight(meta); atomically(io -> write(io, s), f))

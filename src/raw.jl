@@ -19,7 +19,8 @@ function loadgmrt(f::AbstractString; header::Symbol = :hdr)
     T = get(RAWTYPES, nbits, nothing)
     T === nothing && throw(ArgumentError("GMRT raw data with nbits = $nbits is not supported"))
     bytes = read(f)
-    length(bytes) % (nf * sizeof(T)) == 0 || throw(EOFError())
+    # Widened, as a damaged header's nf can overflow.
+    length(bytes) % widemul(nf, sizeof(T)) == 0 || throw(EOFError())
     return meta, reshape(ltoh.(collect(reinterpret(T, bytes))), nf, :)
 end
 

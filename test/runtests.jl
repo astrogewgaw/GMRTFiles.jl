@@ -111,10 +111,84 @@ end
         end
     end
 
+    @testset "Raw data" begin
+        # Made up, as no real .hdr file is at hand.
+        hdr = """
+        # A made-up header.
+        Site : GMRT
+        Observer : José
+        Proposal :
+        Date : 27/12/2026
+        Num Channels : 4
+        Channel width : -0.5
+        Frequency Ch.1 : 500.0
+        Num bits/sample : 16
+        UTC : 12:34:56
+        Coordinates : 05:34:31.9, 22:00:52
+        Sampling Time : 0.001
+        """
+        mktempdir() do dir
+            raw = joinpath(dir, "x.raw")
+            data = reshape(collect(UInt16, 0:11), 4, 3)
+            write(raw, htol.(data))
+            write(raw * ".hdr", hdr)
+            meta, back = loadgmrt(raw)
+            @test back == data
+            @test meta == loadgmrthdr(raw * ".hdr")
+            @test meta[:dt] == 1000.0
+            @test (meta[:fl], meta[:fh], meta[:bw]) == (498.25, 500.0, 2.0)
+            @test (meta[:ra], meta[:dec]) == ("05h34m31.9s", "22d00m52s")
+            @test meta[:istdatetime] == "27/12/2026 12:34:56"
+            @test meta[:proposal] == "" && meta[:observer] == "José"
+
+            # A number of channels whose size in bytes overflows.
+            write(raw * ".hdr", replace(hdr, ": 4\n" => ": $(Int64(2)^61)\n", ": 16" => ": 64"))
+            @test_throws EOFError loadgmrt(raw)
+
+            data = reshape(collect(UInt16, 0:(3 * 4096 - 1)), 4096, 3)
+            write(raw, htol.(data))
+            cp(GMRT, raw * ".ahdr")
+            @test last(loadgmrt(raw; header = :ahdr)) == data
+            open(io -> write(io, 0x00), raw, "a")
+            @test_throws EOFError loadgmrt(raw; header = :ahdr)
+        end
+    end
+
     @testset "Saving is not supported yet" begin
         @test_throws ArgumentError savegmrthdr("out.hdr", Dict())
         @test_throws ArgumentError savegmrt("out.raw", Dict(), UInt8[])
         @test !isfile("out.hdr")
+    end
+
+    @testset "Saving over files, links, directories and pipes" begin
+        mktempdir() do dir
+            save(f) = savegmrtahdr(f, loadgmrtahdr(GMRT))
+            out = joinpath(dir, "out.ahdr")
+            save(out)
+            write(joinpath(dir, "plain"), "")
+            @test filemode(out) == filemode(joinpath(dir, "plain"))
+            @test_throws Exception save(mkdir(joinpath(dir, "sub")))
+            @test isdir(joinpath(dir, "sub"))
+            if !Sys.iswindows()
+                chmod(out, 0o640)
+                save(out)
+                @test filemode(out) & 0o777 == 0o640
+                link = joinpath(dir, "link.ahdr")
+                symlink(basename(out), link)
+                save(link)
+                @test islink(link) && read(link) == read(out)
+                locked = joinpath(dir, "locked.ahdr")
+                write(locked, "keep")
+                chmod(locked, 0o444)
+                # Root may write to read-only files.
+                if !success(`test -w $locked`)
+                    @test_throws SystemError save(locked)
+                    @test read(locked, String) == "keep"
+                end
+                save("/dev/null")
+                @test !isfile("/dev/null")
+            end
+        end
     end
 
     @testset "Aqua" begin

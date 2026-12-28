@@ -25,7 +25,7 @@ This package reads the raw filterbank data of the [**GMRT**][gmrt], with their h
 | `<file>`          | GMRT raw data, with either header beside it     | `loadgmrt`                      |
 | beam headers      | `SPOTLIGHT` beam headers, with the beams' coordinates | `loadspotlight`, `savespotlight` |
 
-Loading a header and saving it gives a byte-identical file. Saving the other two is not supported yet: `savegmrthdr` and `savegmrt` throw an `ArgumentError`.
+Loading a header and saving it gives a byte-identical file, except that lines that are not known are not kept. Saving the other two is not supported yet: `savegmrthdr` and `savegmrt` throw an `ArgumentError`.
 
 Install it by typing and running:
 
@@ -47,6 +47,8 @@ savespotlight("copy.raw.hdr", beam)
 ```
 
 Frequencies, channel widths and bandwidths are in MHz, and the derived fields `:fl`, `:fh` (the lowest and highest frequencies), `:bw` (the bandwidth) and `:istdatetime` are added. Raw data are read as 8, 16, 32 or 64-bit samples, as the header says.
+
+The sampling time `:dt` is in microseconds from a `.hdr` file or a `SPOTLIGHT` header, but in **seconds** from an `.ahdr` file. The `:isttime` and `:istdatetime` of a `.hdr` file come from its `UTC` line, despite their names.
 
 ## TimeDomainRadioData
 
